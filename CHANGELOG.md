@@ -1,3 +1,24 @@
+## 1.0.0
+
+BREAKING CHANGES:
+* `confluence_space` and `confluence_space_permission` reads migrated to the Confluence Cloud v2 API after Atlassian removed the v1 endpoints (`GET /rest/api/space/{key}`, `GET /rest/api/space/{key}?expand=permissions` now return 410 Gone)
+* `confluence_space`/`confluence_space_permission`: resources whose space no longer exists are now removed from state instead of raising an error
+* provider configuration is now also used for Jira calls; a `Clients` struct is passed to resources/data sources
+
+FEATURES:
+* new resource `confluence_jira_project_role_member` - project role membership for groups (name or `group_id`) and individuals (`account_id`)
+* new data source `confluence_jira_project` - look a Jira project up by key
+* new data source `confluence_jira_project_roles` - list Jira project roles or filter by name
+* new resource `confluence_space_settings` - manage per-space feature toggles (`route_override_enabled`, `content_mode`)
+* new data source `confluence_space` - look a Confluence space up by key
+* `confluence_space_permission`: `account_id` attribute for permissioning individual users (exactly one of `group`/`account_id`)
+* provider: new optional `jira_context` attribute
+
+ENHANCEMENTS:
+* dependencies upgraded: terraform-plugin-framework v1.19.0, terraform-plugin-sdk/v2 v2.41.1, terraform-plugin-go v0.31.0, terraform-plugin-log v0.11.0, terraform-plugin-docs v0.25.0; go 1.26
+* docs regenerated with tfplugindocs; examples now embedded on every page
+* tests: active test suite covering request payloads, pagination and schema validation
+
 ## 0.2.16
 
 FIXES: 
