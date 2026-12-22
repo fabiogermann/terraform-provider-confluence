@@ -98,6 +98,53 @@ func (c *Client) Post(path string, body interface{}, result interface{}, itemsTo
 	return c.do("POST", path, "application/json", b, result)
 }
 
+// PostAbsolute posts to a path relative to the host root, ignoring the
+// configured base path. Needed for the Atlassian GraphQL gateway, which lives
+// at https://<site>/gateway/api/... and NOT under the wiki context path.
+func (c *Client) PostAbsolute(path string, body interface{}, result interface{}) error {
+	bodyBytes, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	return c.doAbsolute("POST", path, "application/json", bytes.NewBuffer(bodyBytes), result)
+}
+
+func (c *Client) doAbsolute(method, path, contentType string, body *bytes.Buffer, result interface{}) error {
+	fullPath := path
+	u, err := c.baseURL.Parse(fullPath)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(method, u.String(), body)
+	if err != nil {
+		return err
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		var responseBody string
+		var errResponse ErrorResponse
+		err = json.NewDecoder(resp.Body).Decode(&errResponse)
+		if err != nil {
+			responseBody = "Could not decode error"
+		} else {
+			responseBody = errResponse.String()
+		}
+		return fmt.Errorf("%s\n\n%s %s\n\n%s", resp.Status, method, fullPath, responseBody)
+	}
+	resultBuf := new(bytes.Buffer)
+	if _, err = resultBuf.ReadFrom(resp.Body); err != nil {
+		return err
+	}
+	return bytesBufferJSON(resultBuf, result)
+}
+
 // Put uses the client to send a PUT request
 func (c *Client) Put(path string, body interface{}, result interface{}, itemsToRemove []string) error {
 	bodyBytes, err := json.Marshal(body)

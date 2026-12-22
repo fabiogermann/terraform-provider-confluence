@@ -189,7 +189,7 @@ func TestSpaceSettingsLifecycle(t *testing.T) {
 	})
 	updateResp := &resource.UpdateResponse{}
 	updateResp.State = tfsdk.State{Schema: schemaResp.Schema}
-	r.Update(ctx, resource.UpdateRequest{Plan: updatePlan}, updateResp)
+	r.Update(ctx, resource.UpdateRequest{Plan: updatePlan, State: createResp.State}, updateResp)
 	if updateResp.Diagnostics.HasError() {
 		t.Fatalf("Update returned errors: %v", updateResp.Diagnostics)
 	}

@@ -38,10 +38,11 @@ type SpaceSettingsResource struct {
 
 // SpaceSettingsResourceModel describes the resource data model.
 type SpaceSettingsResourceModel struct {
-	Key                  types.String `tfsdk:"key"`
-	RouteOverrideEnabled types.Bool   `tfsdk:"route_override_enabled"`
-	ContentMode          types.String `tfsdk:"content_mode"`
-	Id                   types.String `tfsdk:"id"`
+	Key                  types.String        `tfsdk:"key"`
+	RouteOverrideEnabled types.Bool          `tfsdk:"route_override_enabled"`
+	ContentMode          types.String        `tfsdk:"content_mode"`
+	Features             *SpaceFeaturesModel `tfsdk:"features"`
+	Id                   types.String        `tfsdk:"id"`
 }
 
 func (r *SpaceSettingsResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -74,6 +75,30 @@ func (r *SpaceSettingsResource) Schema(ctx context.Context, req resource.SchemaR
 				Default:             stringdefault.StaticString("standard"),
 				Validators: []validator.String{
 					stringvalidator.OneOf("standard", "compact"),
+				},
+			},
+			"features": schema.SingleNestedAttribute{
+				MarkdownDescription: "Per-space feature toggles (Space settings > Features). Managed through the " +
+					"undocumented Atlassian GraphQL gateway the Confluence UI uses - it may break without notice. " +
+					"Attributes left unset are not managed and keep whatever value the space already has.",
+				Optional: true,
+				Computed: true,
+				Attributes: map[string]schema.Attribute{
+					"blogs_enabled":           schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Blogs"},
+					"databases_enabled":       schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Databases"},
+					"slides_enabled":          schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Slides"},
+					"embeds_enabled":          schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Smart Links / embeds"},
+					"whiteboards_enabled":     schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Whiteboards"},
+					"live_pages_enabled":      schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Live docs"},
+					"folders_enabled":         schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Folders"},
+					"smart_folders_enabled":   schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Smart folders"},
+					"analytics_enabled":       schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Analytics"},
+					"automation_enabled":      schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Automation"},
+					"calendars_enabled":       schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Calendars"},
+					"content_manager_enabled": schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Content manager"},
+					"questions_enabled":       schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Questions"},
+					"shortcuts_enabled":       schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Shortcuts"},
+					"apps_enabled":            schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Apps"},
 				},
 			},
 			"id": schema.StringAttribute{
@@ -142,6 +167,16 @@ func (r *SpaceSettingsResource) Create(ctx context.Context, req resource.CreateR
 		data.ContentMode = types.StringValue(settings.ContentMode)
 	}
 
+	// Per-space feature toggles via the (undocumented) GraphQL gateway.
+	if data.Features != nil {
+		updated, err := r.writeMergedFeatures(data.Key.ValueString(), data.Features)
+		if err != nil {
+			resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Error updating space features, got error: \n%s", err))
+			return
+		}
+		data.Features = updated
+	}
+
 	// Save data into Terraform state
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
@@ -174,6 +209,18 @@ func (r *SpaceSettingsResource) Read(ctx context.Context, req resource.ReadReque
 		data.ContentMode = types.StringValue(settings.ContentMode)
 	}
 
+	// Refresh the per-space feature toggles. Failure here is not fatal -
+	// keep prior state values (if any) so the v1 settings still refresh.
+	features, err := readSpaceFeatures(r.client, data.Key.ValueString())
+	if err != nil {
+		if data.Features != nil {
+			resp.Diagnostics.AddWarning("Features Read Error",
+				fmt.Sprintf("Could not refresh space features via the GraphQL gateway, keeping prior state values: %s", err))
+		}
+	} else {
+		data.Features = featuresModelFromSettings(features)
+	}
+
 	// Save updated data into Terraform state
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
@@ -188,6 +235,14 @@ func (r *SpaceSettingsResource) Update(ctx context.Context, req resource.UpdateR
 		return
 	}
 
+	var prior *SpaceSettingsResourceModel
+	if data.Features != nil {
+		resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+
 	settings, err := r.putSettings(data)
 	if err != nil {
 		resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Error during request, got error: \n%s", err))
@@ -200,8 +255,59 @@ func (r *SpaceSettingsResource) Update(ctx context.Context, req resource.UpdateR
 		data.ContentMode = types.StringValue(settings.ContentMode)
 	}
 
+	// Only call the gateway when the planned toggles actually differ from
+	// state - the mutation rewrites the whole object, so skip no-ops.
+	if data.Features != nil && !spaceFeaturesEqual(data.Features, prior.Features) {
+		updated, err := r.writeMergedFeatures(data.Key.ValueString(), data.Features)
+		if err != nil {
+			resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Error updating space features, got error: \n%s", err))
+			return
+		}
+		data.Features = updated
+	}
+
 	// Save updated data into Terraform state
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+}
+
+// writeMergedFeatures reads the current server-side toggles, overlays the
+// managed (non-null) attributes and writes the full object back. Reading
+// first is mandatory: the mutation replaces every toggle, so sending only
+// the managed subset would reset everything else.
+func (r *SpaceSettingsResource) writeMergedFeatures(spaceKey string, managed *SpaceFeaturesModel) (*SpaceFeaturesModel, error) {
+	current, err := readSpaceFeatures(r.client, spaceKey)
+	if err != nil {
+		return nil, fmt.Errorf("could not read current space features before update (refusing to overwrite unmanaged toggles): %w", err)
+	}
+	merged := overlayFeatures(current, managed)
+	updated, err := writeSpaceFeatures(r.client, spaceKey, merged)
+	if err != nil {
+		return nil, err
+	}
+	return featuresModelFromSettings(updated), nil
+}
+
+// spaceFeaturesEqual compares two features models attribute by attribute.
+func spaceFeaturesEqual(a, b *SpaceFeaturesModel) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	eq := func(x, y types.Bool) bool { return x.Equal(y) }
+	return eq(a.BlogsEnabled, b.BlogsEnabled) &&
+		eq(a.DatabasesEnabled, b.DatabasesEnabled) &&
+		eq(a.SlidesEnabled, b.SlidesEnabled) &&
+		eq(a.EmbedsEnabled, b.EmbedsEnabled) &&
+		eq(a.WhiteboardsEnabled, b.WhiteboardsEnabled) &&
+		eq(a.LivePagesEnabled, b.LivePagesEnabled) &&
+		eq(a.FoldersEnabled, b.FoldersEnabled) &&
+		eq(a.SmartFoldersEnabled, b.SmartFoldersEnabled) &&
+		eq(a.AnalyticsEnabled, b.AnalyticsEnabled) &&
+		eq(a.AutomationEnabled, b.AutomationEnabled) &&
+		eq(a.CalendarsEnabled, b.CalendarsEnabled) &&
+		eq(a.ContentManagerEnabled, b.ContentManagerEnabled) &&
+		eq(a.QuestionsEnabled, b.QuestionsEnabled) &&
+		eq(a.ShortcutsEnabled, b.ShortcutsEnabled) &&
+		eq(a.AppsEnabled, b.AppsEnabled)
 }
 
 func (r *SpaceSettingsResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -215,6 +321,8 @@ func (r *SpaceSettingsResource) Delete(ctx context.Context, req resource.DeleteR
 	}
 
 	// Settings cannot be deleted - reset them to the Confluence defaults instead.
+	// Space feature toggles are intentionally left untouched on destroy:
+	// their "defaults" differ per tenant and plan, so resetting would guess.
 	defaults := &SpaceSettingsResourceModel{
 		Key:                  data.Key,
 		RouteOverrideEnabled: types.BoolValue(false),

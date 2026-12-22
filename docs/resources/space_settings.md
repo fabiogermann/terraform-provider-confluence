@@ -17,6 +17,15 @@ resource "confluence_space_settings" "test_space_settings" {
   key                    = "TST"
   route_override_enabled = false
   content_mode           = "compact"
+
+  # Per-space feature toggles (Space settings > Features).
+  # Only the attributes you set are managed; the rest keep
+  # whatever value the space already has.
+  features {
+    folders_enabled     = true
+    blogs_enabled       = false
+    whiteboards_enabled = true
+  }
 }
 ```
 
@@ -30,8 +39,30 @@ resource "confluence_space_settings" "test_space_settings" {
 ### Optional
 
 - `content_mode` (String) The content rendering mode for the space: standard or compact (compact renders more densely)
+- `features` (Attributes) Per-space feature toggles (Space settings > Features). Managed through the undocumented Atlassian GraphQL gateway the Confluence UI uses - it may break without notice. Attributes left unset are not managed and keep whatever value the space already has. (see [below for nested schema](#nestedatt--features))
 - `route_override_enabled` (Boolean) Whether an override for the space home is used (e.g. an app theme displays a page other than the space homepage)
 
 ### Read-Only
 
 - `id` (String) Resource identifier (the space key)
+
+<a id="nestedatt--features"></a>
+### Nested Schema for `features`
+
+Optional:
+
+- `analytics_enabled` (Boolean) Analytics
+- `apps_enabled` (Boolean) Apps
+- `automation_enabled` (Boolean) Automation
+- `blogs_enabled` (Boolean) Blogs
+- `calendars_enabled` (Boolean) Calendars
+- `content_manager_enabled` (Boolean) Content manager
+- `databases_enabled` (Boolean) Databases
+- `embeds_enabled` (Boolean) Smart Links / embeds
+- `folders_enabled` (Boolean) Folders
+- `live_pages_enabled` (Boolean) Live docs
+- `questions_enabled` (Boolean) Questions
+- `shortcuts_enabled` (Boolean) Shortcuts
+- `slides_enabled` (Boolean) Slides
+- `smart_folders_enabled` (Boolean) Smart folders
+- `whiteboards_enabled` (Boolean) Whiteboards

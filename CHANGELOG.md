@@ -1,3 +1,8 @@
+## 1.1.0
+
+FEATURES:
+* `confluence_space_settings`: new `features` block managing the per-space feature toggles (Space settings > Features): `folders_enabled`, `blogs_enabled`, `databases_enabled`, `slides_enabled`, `embeds_enabled`, `whiteboards_enabled`, `live_pages_enabled`, `smart_folders_enabled`, `analytics_enabled`, `automation_enabled`, `calendars_enabled`, `content_manager_enabled`, `questions_enabled`, `shortcuts_enabled`, `apps_enabled`. Only attributes you set are managed; unset toggles keep the space's current values (read-merge-write). NOTE: this uses the undocumented Atlassian GraphQL gateway the Confluence UI uses - it may break without notice.
+
 ## 1.0.0
 
 BREAKING CHANGES:
