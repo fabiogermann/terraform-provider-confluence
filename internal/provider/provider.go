@@ -29,9 +29,18 @@ type ConfluenceProviderModel struct {
 	PublicSite    types.String `tfsdk:"public_site"`
 	PublicSiteTLS types.Bool   `tfsdk:"public_site_tls"`
 	Context       types.String `tfsdk:"context"`
+	JiraContext   types.String `tfsdk:"jira_context"`
 
 	Username types.String `tfsdk:"user"`
 	Token    types.String `tfsdk:"token"`
+}
+
+// Clients bundles the API clients handed to resources and data sources.
+// Confluence calls go through the Confluence client (path context, e.g. /wiki),
+// Jira calls through the Jira client (no path context by default).
+type Clients struct {
+	Confluence *helpers.Client
+	Jira       *helpers.Client
 }
 
 func (p *ConfluenceProvider) Metadata(ctx context.Context, req provider.MetadataRequest, resp *provider.MetadataResponse) {
@@ -60,6 +69,10 @@ func (p *ConfluenceProvider) Schema(ctx context.Context, req provider.SchemaRequ
 			},
 			"context": schema.StringAttribute{
 				MarkdownDescription: "Confluence path context (Will default to /wiki if using an atlassian.net hostname)",
+				Optional:            true,
+			},
+			"jira_context": schema.StringAttribute{
+				MarkdownDescription: "Jira path context (Defaults to none, which is correct for Jira Cloud; set e.g. /jira for self-hosted)",
 				Optional:            true,
 			},
 			"user": schema.StringAttribute{
@@ -121,6 +134,11 @@ func (p *ConfluenceProvider) Configure(ctx context.Context, req provider.Configu
 		context = data.Context.ValueString()
 	}
 
+	jiraContext := ""
+	if !data.JiraContext.IsNull() {
+		jiraContext = data.JiraContext.ValueString()
+	}
+
 	if !data.Username.IsNull() {
 		username = data.Username.ValueString()
 	}
@@ -130,18 +148,29 @@ func (p *ConfluenceProvider) Configure(ctx context.Context, req provider.Configu
 	}
 
 	// Example client configuration for data sources and resources
-	client := helpers.NewClient(&helpers.NewClientInput{
-		Site:             site,
-		SiteUseTLS:       siteTls,
-		PublicSite:       publicSite,
-		PublicSiteUseTLS: publicSiteTls,
-		Context:          context,
-		Username:         username,
-		Password:         password,
-	})
+	clients := &Clients{
+		Confluence: helpers.NewClient(&helpers.NewClientInput{
+			Site:             site,
+			SiteUseTLS:       siteTls,
+			PublicSite:       publicSite,
+			PublicSiteUseTLS: publicSiteTls,
+			Context:          context,
+			Username:         username,
+			Password:         password,
+		}),
+		Jira: helpers.NewClient(&helpers.NewClientInput{
+			Site:             site,
+			SiteUseTLS:       siteTls,
+			PublicSite:       publicSite,
+			PublicSiteUseTLS: publicSiteTls,
+			Context:          jiraContext,
+			Username:         username,
+			Password:         password,
+		}),
+	}
 
-	resp.DataSourceData = client
-	resp.ResourceData = client
+	resp.DataSourceData = clients
+	resp.ResourceData = clients
 }
 
 func (p *ConfluenceProvider) Resources(ctx context.Context) []func() resource.Resource {
@@ -149,13 +178,18 @@ func (p *ConfluenceProvider) Resources(ctx context.Context) []func() resource.Re
 		NewGroupResource,
 		NewSpaceResource,
 		NewSpacePermissionResource,
+		NewSpaceSettingsResource,
 		NewGroupMembershipResource,
+		NewJiraProjectRoleMemberResource,
 	}
 }
 
 func (p *ConfluenceProvider) DataSources(ctx context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
 		NewGroupMembershipDataSource,
+		NewSpaceDataSource,
+		NewJiraProjectDataSource,
+		NewJiraProjectRolesDataSource,
 	}
 }
 

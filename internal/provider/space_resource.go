@@ -9,6 +9,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"net/url"
 	"terraform-provider-confluence/internal/helpers"
 	"terraform-provider-confluence/internal/provider/transferobjects"
 )
@@ -73,18 +74,18 @@ func (r *SpaceResource) Configure(ctx context.Context, req resource.ConfigureReq
 		return
 	}
 
-	client, ok := req.ProviderData.(*helpers.Client)
+	clients, ok := req.ProviderData.(*Clients)
 
 	if !ok {
 		resp.Diagnostics.AddError(
 			"Unexpected Resource Configure Type",
-			fmt.Sprintf("Expected *http.Client, got: %T. Please report this issue to the provider developers.", req.ProviderData),
+			fmt.Sprintf("Expected *Clients, got: %T. Please report this issue to the provider developers.", req.ProviderData),
 		)
 
 		return
 	}
 
-	r.client = client
+	r.client = clients.Confluence
 }
 
 func (r *SpaceResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -125,13 +126,25 @@ func (r *SpaceResource) Read(ctx context.Context, req resource.ReadRequest, resp
 		return
 	}
 
-	// Get the rule through the API
-	var response transferobjects.Space
-	path := fmt.Sprintf("/rest/api/space/%s", data.Key.ValueString())
+	// Get the space through the API. The v1 endpoint
+	// (GET /rest/api/space/{key}) has been removed by Atlassian and returns
+	// 410 Gone; the v2 API looks spaces up by key instead.
+	var response transferobjects.SpacesV2Response
+	path := fmt.Sprintf("/api/v2/spaces?keys=%s", url.QueryEscape(data.Key.ValueString()))
 	if err := r.client.Get(path, &response); err != nil {
 		resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Error during request, got error: %s", err))
 		return
 	}
+	if len(response.Results) == 0 {
+		// Space no longer exists, remove it from the state.
+		resp.State.RemoveResource(ctx)
+		return
+	}
+	space := response.Results[0]
+	if !data.Name.IsNull() {
+		data.Name = types.StringValue(space.Name)
+	}
+	data.Id = types.StringValue(space.Id)
 
 	// Save updated data into Terraform state
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)

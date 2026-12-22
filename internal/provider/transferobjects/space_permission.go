@@ -29,82 +29,30 @@ type SpacePermissionLinks struct {
 	Collection string `json:"collection,omitempty"`
 }
 
-// SummarySpacePermissions is the permissions object returned by the GET api call
-type SummarySpacePermissions struct {
-	ID          FlexInt           `json:"id,omitempty"`
-	Key         string            `json:"key,omitempty"`
-	Name        string            `json:"name,omitempty"`
-	Type        string            `json:"type,omitempty"`
-	Status      string            `json:"status,omitempty"`
-	Permissions []SavedPermission `json:"permissions,omitempty"`
-
-	Expandable *Expandable           `json:"_expandable,omitempty"`
-	Links      *SpacePermissionLinks `json:"_links,omitempty"`
+// SpacePermissionAssignmentsResponse is the response body of
+// GET /api/v2/spaces/{id}/permissions
+type SpacePermissionAssignmentsResponse struct {
+	Results []SpacePermissionAssignment `json:"results,omitempty"`
+	Links   *V2Links                    `json:"_links,omitempty"`
 }
 
-// SavedPermission is part of SummarySpacePermissions
-type SavedPermission struct {
-	ID               int                      `json:"id,omitempty"`
-	Subjects         SavedPermissionSubjects  `json:"subjects,omitempty"`
-	Operation        SavedPermissionOperation `json:"operation,omitempty"`
-	AnonymousAccess  bool                     `json:"anonymousAccess,omitempty"`
-	UnlicensedAccess bool                     `json:"unlicensedAccess,omitempty"`
+// SpacePermissionAssignment is a single permission grant on a space,
+// as returned by the Confluence Cloud v2 API
+type SpacePermissionAssignment struct {
+	Id        string                    `json:"id,omitempty"`
+	Principal *SpacePermissionPrincipal `json:"principal,omitempty"`
+	Operation *SpacePermissionOperation `json:"operation,omitempty"`
 }
 
-type SavedPermissionSubjects struct {
-	User struct {
-		Results []struct {
-			Type           string `json:"type,omitempty"`
-			AccountID      string `json:"accountId,omitempty"`
-			AccountType    string `json:"accountType,omitempty"`
-			Email          string `json:"email,omitempty"`
-			PublicName     string `json:"publicName,omitempty"`
-			ProfilePicture struct {
-				Path      string `json:"path,omitempty"`
-				Width     int    `json:"width,omitempty"`
-				Height    int    `json:"height,omitempty"`
-				IsDefault bool   `json:"isDefault,omitempty"`
-			} `json:"profilePicture,omitempty"`
-			DisplayName            string                `json:"displayName,omitempty"`
-			IsExternalCollaborator bool                  `json:"isExternalCollaborator,omitempty"`
-			Expandable             *Expandable           `json:"_expandable,omitempty"`
-			Links                  *SpacePermissionLinks `json:"_links,omitempty"`
-		} `json:"results,omitempty"`
-		Size int `json:"size,omitempty"`
-	} `json:"user,omitempty"`
-	Group      *SavedPermissionGroup `json:"group,omitempty"`
-	Expandable *Expandable           `json:"_expandable,omitempty"`
+// SpacePermissionPrincipal identifies the entity a permission applies to.
+// For groups the Id is the group name.
+type SpacePermissionPrincipal struct {
+	Type string `json:"type,omitempty"`
+	Id   string `json:"id,omitempty"`
 }
 
-type SavedPermissionOperation struct {
-	Operation  string `json:"operation,omitempty"`
+// SpacePermissionOperation describes the granted operation
+type SpacePermissionOperation struct {
+	Key        string `json:"key,omitempty"`
 	TargetType string `json:"targetType,omitempty"`
-}
-
-// SavedPermissionGroup is part of SavedPermission
-type SavedPermissionGroup struct {
-	Results []SavedPermissionGroupResult `json:"results,omitempty"`
-	Size    int                          `json:"size,omitempty"`
-}
-type SavedPermissionGroupResult struct {
-	Type  string                `json:"type,omitempty"`
-	Name  string                `json:"name,omitempty"`
-	ID    string                `json:"id,omitempty"`
-	Links *SpacePermissionLinks `json:"_links,omitempty"`
-}
-
-// Expandable is part of SummarySpacePermissions
-type Expandable struct {
-	Settings      string `json:"settings,omitempty"`
-	Metadata      string `json:"metadata,omitempty"`
-	Operations    string `json:"operations,omitempty"`
-	PersonalSpace string `json:"personalSpace,omitempty"`
-	LookAndFeel   string `json:"lookAndFeel,omitempty"`
-	Identifiers   string `json:"identifiers,omitempty"`
-	Icon          string `json:"icon,omitempty"`
-	Description   string `json:"description,omitempty"`
-	Theme         string `json:"theme,omitempty"`
-	History       string `json:"history,omitempty"`
-	Homepage      string `json:"homepage,omitempty"`
-	User          string `json:"user,omitempty"`
 }

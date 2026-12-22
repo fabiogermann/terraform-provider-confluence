@@ -47,13 +47,13 @@ func TestAccExceptionContainerResource(t *testing.T) {
 
 	key, group, permission := generateTestSpacePermission()
 
-	path := fmt.Sprintf("/rest/api/space/%s", key)
+	path := fmt.Sprintf("/api/v2/spaces/%s/permissions", "123")
 
 	svr.SetSplice(path, func(a string, b []byte) (string, map[string]interface{}) {
 		summary := testAccGenerateSpacePermissionObjects(key, group, permission)
 		var obj map[string]interface{}
 		obj = structs.Map(summary)
-		return summary.ID.String(), obj
+		return "123", obj
 	})
 
 	resource.Test(t, resource.TestCase{
@@ -110,41 +110,28 @@ resource "confluence_space_permission" "%s" {
 	)
 }
 
-func testAccGenerateSpacePermissionObjects(key string, group string, permissions []string) transferobjects.SummarySpacePermissions {
-	var permissionObjects []transferobjects.SavedPermission
-	for _, item := range permissions {
-		var gresults []transferobjects.SavedPermissionGroupResult
-		gresults = append(gresults, transferobjects.SavedPermissionGroupResult{
+func testAccGenerateSpacePermissionObjects(key string, group string, permissions []string) transferobjects.SpacePermissionAssignmentsResponse {
+	var permissionObjects []transferobjects.SpacePermissionAssignment
+	for i, item := range permissions {
+		principal := transferobjects.SpacePermissionPrincipal{
 			Type: "group",
-			Name: group,
-			ID:   group,
-		})
-		groupp := transferobjects.SavedPermissionGroup{
-			Results: gresults,
-		}
-		subjects := transferobjects.SavedPermissionSubjects{
-			Group: &groupp,
+			Id:   group,
 		}
 		permissionParts := strings.Split(item, ":")
-		operation := transferobjects.SavedPermissionOperation{
-			Operation:  permissionParts[0],
+		operation := transferobjects.SpacePermissionOperation{
+			Key:        permissionParts[0],
 			TargetType: permissionParts[1],
 		}
-		var permissionObject = transferobjects.SavedPermission{
-			ID:        1234,
-			Subjects:  subjects,
-			Operation: operation,
+		var permissionObject = transferobjects.SpacePermissionAssignment{
+			Id:        fmt.Sprintf("%d", 1234+i),
+			Principal: &principal,
+			Operation: &operation,
 		}
 		permissionObjects = append(permissionObjects, permissionObject)
 	}
 
-	summary := transferobjects.SummarySpacePermissions{
-		ID:          123,
-		Key:         key,
-		Name:        "name",
-		Type:        "type",
-		Status:      "status",
-		Permissions: permissionObjects,
+	summary := transferobjects.SpacePermissionAssignmentsResponse{
+		Results: permissionObjects,
 	}
 	return summary
 }

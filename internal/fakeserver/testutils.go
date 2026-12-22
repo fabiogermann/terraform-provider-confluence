@@ -575,7 +575,7 @@ func (obj *APIObject) findObject(queryString string, searchKey string, searchVal
 
 			/* But there is no id attribute??? */
 			if obj.id == "" {
-				return objFound, (fmt.Errorf(fmt.Sprintf("The object for '%s'='%s' did not have the id attribute '%s', or the value was empty.", searchKey, searchValue, obj.idAttribute)))
+				return objFound, fmt.Errorf("The object for '%s'='%s' did not have the id attribute '%s', or the value was empty.", searchKey, searchValue, obj.idAttribute)
 			}
 			break
 		}

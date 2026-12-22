@@ -51,6 +51,7 @@ func NewFakeServer(iPort int, iObjects map[string]map[string]interface{}, iStart
 	}
 
 	serverMux.HandleFunc("/rest/api/", svr.handleAPIObject)
+	serverMux.HandleFunc("/api/v2/", svr.handleAPIObject)
 
 	apiObjectServer := &http.Server{
 		Addr:    fmt.Sprintf("127.0.0.1:%d", iPort),
