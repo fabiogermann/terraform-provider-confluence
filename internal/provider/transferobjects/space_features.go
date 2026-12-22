@@ -1,5 +1,7 @@
 package transferobjects
 
+import "encoding/json"
+
 // GraphQL gateway shapes for Confluence Cloud space features.
 // NOTE: this is an undocumented internal Atlassian API
 // (https://<site>/gateway/api/graphql) used by the Confluence web UI itself.
@@ -56,10 +58,10 @@ type UpdateSpaceTypeSettingsResponse struct {
 	Errors []GraphQLError `json:"errors"`
 }
 
-// SpaceTypeSettingsQueryResponse is the read query response payload
+// SpaceTypeSettingsQueryResponse is the read query response payload. Data is
+// kept raw: the nesting of spaceTypeSettings inside it is not documented, so
+// callers locate it with FindSpaceTypeSettings instead of a fixed struct.
 type SpaceTypeSettingsQueryResponse struct {
-	Data struct {
-		SpaceTypeSettings SpaceTypeSettings `json:"spaceTypeSettings"`
-	} `json:"data"`
-	Errors []GraphQLError `json:"errors"`
+	Data   json.RawMessage `json:"data"`
+	Errors []GraphQLError  `json:"errors"`
 }

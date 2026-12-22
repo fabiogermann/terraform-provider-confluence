@@ -54,13 +54,25 @@ func newGatewayTestServer(t *testing.T) *gatewayTestServer {
 		case r.URL.Path == "/rest/api/space/KEY/settings" && r.Method == "PUT":
 			s.settings = string(body)
 			fmt.Fprint(w, s.settings)
-		case r.URL.Path == "/gateway/api/graphql":
+		case strings.HasPrefix(r.URL.Path, "/gateway/api/graphql/pq/") &&
+			r.URL.Query().Get("operation") == "EditFeaturesPanelSpaceTypeSettingsQuery":
 			s.queryCalls++
 			if s.failQuery {
-				fmt.Fprint(w, `{"errors":[{"message":"PersistedQueryRequired: raw queries are not allowed"}]}`)
+				fmt.Fprint(w, `{"errors":[{"message":"PersistedQueryNotFound"}]}`)
 				return
 			}
-			s.writeFeatures(w, t)
+			var req map[string]interface{}
+			_ = json.Unmarshal(body, &req)
+			variables, _ := req["variables"].(map[string]interface{})
+			if _, wrapped := variables["input"]; !wrapped {
+				// only the input-wrapped variables shape is accepted, so the
+				// provider's fallback logic is exercised
+				fmt.Fprint(w, `{"errors":[{"message":"Validation error: Variable 'input' of required type was not provided"}]}`)
+				return
+			}
+			// answer with a deeper nesting than data.spaceTypeSettings, so the
+			// tolerant response extraction is exercised
+			fmt.Fprintf(w, `{"data":{"space":{"spaceTypeSettings":%s}}}`, mustJSON(t, s.features))
 		case strings.HasPrefix(r.URL.Path, "/gateway/api/graphql/pq/") &&
 			r.URL.Query().Get("operation") == "EditFeaturesUpdateSpaceTypeSettingsMutation":
 			s.mutationCalls++

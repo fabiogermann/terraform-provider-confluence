@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -22,21 +23,9 @@ import (
 const (
 	spaceFeaturesMutationHash = "c79d97215d5c48704b30fecaa125c8f85d9ea1de3efe5e200b858ce9dbd75f37"
 	spaceFeaturesMutationName = "EditFeaturesUpdateSpaceTypeSettingsMutation"
-	spaceFeaturesQueryName    = "spaceTypeSettings"
+	spaceFeaturesQueryHash    = "4d4d3593d12a9058216eff40fc7a6b2d6e13585f19bd6582ce54c0941d10bc48"
+	spaceFeaturesQueryName    = "EditFeaturesPanelSpaceTypeSettingsQuery"
 )
-
-const spaceFeaturesQuery = `query spaceTypeSettings($spaceKey: String!) {
-  spaceTypeSettings(spaceKey: $spaceKey) {
-    enabledContentTypes {
-      isBlogsEnabled isDatabasesEnabled isSlidesEnabled isEmbedsEnabled
-      isWhiteboardsEnabled isLivePagesEnabled isFoldersEnabled isSmartFoldersEnabled
-    }
-    enabledFeatures {
-      isAnalyticsEnabled isAutomationEnabled isCalendarsEnabled
-      isContentManagerEnabled isQuestionsEnabled isShortcutsEnabled isAppsEnabled
-    }
-  }
-}`
 
 // SpaceFeaturesModel maps the features block to terraform attributes.
 // A null attribute means "not managed by terraform" and is left untouched.
@@ -58,21 +47,106 @@ type SpaceFeaturesModel struct {
 	AppsEnabled           types.Bool `tfsdk:"apps_enabled"`
 }
 
-// readSpaceFeatures fetches the current per-space feature toggles.
+// spaceFeaturesQueryVariables are the plausible variables shapes of the
+// persisted read query - its exact contract is not documented, so both are
+// tried in order.
+var spaceFeaturesQueryVariables = []map[string]interface{}{
+	{"spaceKey": ""},
+	{"input": map[string]interface{}{"spaceKey": ""}},
+}
+
+// readSpaceFeatures fetches the current per-space feature toggles via the
+// persisted query the Confluence features panel uses. Raw ad-hoc queries are
+// rejected by the gateway ("Field 'spaceTypeSettings' in type 'Query' is
+// undefined"), so this must go through the persisted-query hash.
 func readSpaceFeatures(client *helpers.Client, spaceKey string) (*transferobjects.SpaceTypeSettings, error) {
-	body := transferobjects.GraphQLRequest{
-		OperationName: spaceFeaturesQueryName,
-		Query:         spaceFeaturesQuery,
-		Variables:     map[string]interface{}{"spaceKey": spaceKey},
+	path := fmt.Sprintf("/gateway/api/graphql/pq/%s?operation=%s", spaceFeaturesQueryHash, spaceFeaturesQueryName)
+	var lastErr error
+	for _, variables := range spaceFeaturesQueryVariables {
+		body := transferobjects.GraphQLRequest{
+			OperationName: spaceFeaturesQueryName,
+			Variables:     substituteSpaceKey(variables, spaceKey),
+		}
+		var response transferobjects.SpaceTypeSettingsQueryResponse
+		if err := client.PostAbsolute(path, body, &response); err != nil {
+			return nil, err
+		}
+		if len(response.Errors) > 0 {
+			lastErr = fmt.Errorf("graphql errors: %s", joinGraphQLErrors(response.Errors))
+			continue
+		}
+		settings, err := findSpaceTypeSettings(response.Data)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		return settings, nil
 	}
-	var response transferobjects.SpaceTypeSettingsQueryResponse
-	if err := client.PostAbsolute("/gateway/api/graphql", body, &response); err != nil {
-		return nil, err
+	return nil, lastErr
+}
+
+// substituteSpaceKey returns a copy of the variables template with the space
+// key filled in.
+func substituteSpaceKey(template map[string]interface{}, spaceKey string) map[string]interface{} {
+	out := make(map[string]interface{}, len(template))
+	for k, v := range template {
+		if nested, ok := v.(map[string]interface{}); ok {
+			out[k] = substituteSpaceKey(nested, spaceKey)
+		} else if s, ok := v.(string); ok && s == "" {
+			out[k] = spaceKey
+		} else {
+			out[k] = v
+		}
 	}
-	if len(response.Errors) > 0 {
-		return nil, fmt.Errorf("graphql errors: %s", joinGraphQLErrors(response.Errors))
+	return out
+}
+
+// findSpaceTypeSettings locates the spaceTypeSettings object anywhere in the
+// response data and unmarshals it. Returning an error when it is absent is
+// load-bearing: a zero-value struct would silently report every toggle as
+// disabled and the merge logic would then overwrite the space's real values.
+func findSpaceTypeSettings(data json.RawMessage) (*transferobjects.SpaceTypeSettings, error) {
+	var node interface{}
+	if err := json.Unmarshal(data, &node); err != nil {
+		return nil, fmt.Errorf("could not decode query response: %w", err)
 	}
-	return &response.Data.SpaceTypeSettings, nil
+	raw := findSpaceTypeSettingsNode(node)
+	if raw == nil {
+		return nil, fmt.Errorf("spaceTypeSettings not found in query response")
+	}
+	var settings transferobjects.SpaceTypeSettings
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		return nil, fmt.Errorf("could not decode spaceTypeSettings: %w", err)
+	}
+	return &settings, nil
+}
+
+func findSpaceTypeSettingsNode(node interface{}) json.RawMessage {
+	switch typed := node.(type) {
+	case map[string]interface{}:
+		for key, value := range typed {
+			if key == "spaceTypeSettings" {
+				if obj, ok := value.(map[string]interface{}); ok {
+					if _, found := obj["enabledContentTypes"]; found {
+						raw, err := json.Marshal(obj)
+						if err == nil {
+							return raw
+						}
+					}
+				}
+			}
+			if raw := findSpaceTypeSettingsNode(value); raw != nil {
+				return raw
+			}
+		}
+	case []interface{}:
+		for _, item := range typed {
+			if raw := findSpaceTypeSettingsNode(item); raw != nil {
+				return raw
+			}
+		}
+	}
+	return nil
 }
 
 // writeSpaceFeatures replaces the per-space feature toggles. The mutation
