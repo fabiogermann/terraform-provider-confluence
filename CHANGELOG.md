@@ -1,3 +1,8 @@
+## 1.1.1
+
+FIXES:
+* `confluence_space_settings` features block: reads now use the persisted query the Confluence features panel uses (`EditFeaturesPanelSpaceTypeSettingsQuery`) - raw ad-hoc GraphQL queries are rejected by the gateway. Both plausible variables shapes are tried, the response is searched for the settings object at any nesting depth, and a missing object is an explicit error instead of silently reading all toggles as disabled.
+
 ## 1.1.0
 
 FEATURES:
