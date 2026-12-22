@@ -39,7 +39,7 @@ resource "confluence_space_settings" "test_space_settings" {
 ### Optional
 
 - `content_mode` (String) The content rendering mode for the space: standard or compact (compact renders more densely)
-- `features` (Attributes) Per-space feature toggles (Space settings > Features). Managed through the undocumented Atlassian GraphQL gateway the Confluence UI uses - it may break without notice. Attributes left unset are not managed and keep whatever value the space already has. (see [below for nested schema](#nestedatt--features))
+- `features` (Attributes) Per-space feature toggles (Space settings > Features). Managed through the undocumented Atlassian GraphQL gateway the Confluence UI uses - it may break without notice. Omit the block entirely to leave all toggles unmanaged. Attributes left unset inside the block keep whatever value the space already has. (see [below for nested schema](#nestedatt--features))
 - `route_override_enabled` (Boolean) Whether an override for the space home is used (e.g. an app theme displays a page other than the space homepage)
 
 ### Read-Only

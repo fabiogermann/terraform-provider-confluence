@@ -80,9 +80,9 @@ func (r *SpaceSettingsResource) Schema(ctx context.Context, req resource.SchemaR
 			"features": schema.SingleNestedAttribute{
 				MarkdownDescription: "Per-space feature toggles (Space settings > Features). Managed through the " +
 					"undocumented Atlassian GraphQL gateway the Confluence UI uses - it may break without notice. " +
-					"Attributes left unset are not managed and keep whatever value the space already has.",
+					"Omit the block entirely to leave all toggles unmanaged. Attributes left unset inside the " +
+					"block keep whatever value the space already has.",
 				Optional: true,
-				Computed: true,
 				Attributes: map[string]schema.Attribute{
 					"blogs_enabled":           schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Blogs"},
 					"databases_enabled":       schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Databases"},
@@ -209,16 +209,17 @@ func (r *SpaceSettingsResource) Read(ctx context.Context, req resource.ReadReque
 		data.ContentMode = types.StringValue(settings.ContentMode)
 	}
 
-	// Refresh the per-space feature toggles. Failure here is not fatal -
-	// keep prior state values (if any) so the v1 settings still refresh.
-	features, err := readSpaceFeatures(r.client, data.Key.ValueString())
-	if err != nil {
-		if data.Features != nil {
+	// Refresh the per-space feature toggles - only when the block is
+	// configured (an absent block means unmanaged). Failure here is not
+	// fatal: keep prior state values so the v1 settings still refresh.
+	if data.Features != nil {
+		features, err := readSpaceFeatures(r.client, data.Key.ValueString())
+		if err != nil {
 			resp.Diagnostics.AddWarning("Features Read Error",
 				fmt.Sprintf("Could not refresh space features via the GraphQL gateway, keeping prior state values: %s", err))
+		} else {
+			data.Features = featuresModelFromSettings(features)
 		}
-	} else {
-		data.Features = featuresModelFromSettings(features)
 	}
 
 	// Save updated data into Terraform state
@@ -257,13 +258,19 @@ func (r *SpaceSettingsResource) Update(ctx context.Context, req resource.UpdateR
 
 	// Only call the gateway when the planned toggles actually differ from
 	// state - the mutation rewrites the whole object, so skip no-ops.
-	if data.Features != nil && !spaceFeaturesEqual(data.Features, prior.Features) {
-		updated, err := r.writeMergedFeatures(data.Key.ValueString(), data.Features)
-		if err != nil {
-			resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Error updating space features, got error: \n%s", err))
-			return
+	if data.Features != nil {
+		if spaceFeaturesUnchanged(data.Features, prior.Features) {
+			// No-op: keep the fully-known prior state values rather than
+			// writing the same settings back.
+			data.Features = prior.Features
+		} else {
+			updated, err := r.writeMergedFeatures(data.Key.ValueString(), data.Features)
+			if err != nil {
+				resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Error updating space features, got error: \n%s", err))
+				return
+			}
+			data.Features = updated
 		}
-		data.Features = updated
 	}
 
 	// Save updated data into Terraform state
@@ -287,27 +294,37 @@ func (r *SpaceSettingsResource) writeMergedFeatures(spaceKey string, managed *Sp
 	return featuresModelFromSettings(updated), nil
 }
 
-// spaceFeaturesEqual compares two features models attribute by attribute.
-func spaceFeaturesEqual(a, b *SpaceFeaturesModel) bool {
-	if a == nil || b == nil {
-		return a == b
+// spaceFeaturesUnchanged reports whether a planned features model carries no
+// effective change over the prior state. Null and unknown plan attributes are
+// wildcards (unmanaged or not yet known) and never count as changes.
+func spaceFeaturesUnchanged(plan, prior *SpaceFeaturesModel) bool {
+	if plan == nil {
+		return true
 	}
-	eq := func(x, y types.Bool) bool { return x.Equal(y) }
-	return eq(a.BlogsEnabled, b.BlogsEnabled) &&
-		eq(a.DatabasesEnabled, b.DatabasesEnabled) &&
-		eq(a.SlidesEnabled, b.SlidesEnabled) &&
-		eq(a.EmbedsEnabled, b.EmbedsEnabled) &&
-		eq(a.WhiteboardsEnabled, b.WhiteboardsEnabled) &&
-		eq(a.LivePagesEnabled, b.LivePagesEnabled) &&
-		eq(a.FoldersEnabled, b.FoldersEnabled) &&
-		eq(a.SmartFoldersEnabled, b.SmartFoldersEnabled) &&
-		eq(a.AnalyticsEnabled, b.AnalyticsEnabled) &&
-		eq(a.AutomationEnabled, b.AutomationEnabled) &&
-		eq(a.CalendarsEnabled, b.CalendarsEnabled) &&
-		eq(a.ContentManagerEnabled, b.ContentManagerEnabled) &&
-		eq(a.QuestionsEnabled, b.QuestionsEnabled) &&
-		eq(a.ShortcutsEnabled, b.ShortcutsEnabled) &&
-		eq(a.AppsEnabled, b.AppsEnabled)
+	if prior == nil {
+		return false
+	}
+	unchanged := func(p, s types.Bool) bool {
+		if p.IsNull() || p.IsUnknown() {
+			return true
+		}
+		return p.Equal(s)
+	}
+	return unchanged(plan.BlogsEnabled, prior.BlogsEnabled) &&
+		unchanged(plan.DatabasesEnabled, prior.DatabasesEnabled) &&
+		unchanged(plan.SlidesEnabled, prior.SlidesEnabled) &&
+		unchanged(plan.EmbedsEnabled, prior.EmbedsEnabled) &&
+		unchanged(plan.WhiteboardsEnabled, prior.WhiteboardsEnabled) &&
+		unchanged(plan.LivePagesEnabled, prior.LivePagesEnabled) &&
+		unchanged(plan.FoldersEnabled, prior.FoldersEnabled) &&
+		unchanged(plan.SmartFoldersEnabled, prior.SmartFoldersEnabled) &&
+		unchanged(plan.AnalyticsEnabled, prior.AnalyticsEnabled) &&
+		unchanged(plan.AutomationEnabled, prior.AutomationEnabled) &&
+		unchanged(plan.CalendarsEnabled, prior.CalendarsEnabled) &&
+		unchanged(plan.ContentManagerEnabled, prior.ContentManagerEnabled) &&
+		unchanged(plan.QuestionsEnabled, prior.QuestionsEnabled) &&
+		unchanged(plan.ShortcutsEnabled, prior.ShortcutsEnabled) &&
+		unchanged(plan.AppsEnabled, prior.AppsEnabled)
 }
 
 func (r *SpaceSettingsResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {

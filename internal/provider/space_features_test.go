@@ -229,8 +229,9 @@ func TestSpaceSettingsFeaturesReadAndDrift(t *testing.T) {
 	schemaResp, r := spaceSettingsSchema(t)
 	r.client = svr.client()
 
-	// Create WITHOUT features block -> no gateway write
-	_, created := createSpaceSettings(t, r, schemaResp, &SpaceSettingsResourceModel{
+	// Create WITHOUT features block -> no gateway calls at all, and the
+	// state must keep features null (an absent block means unmanaged).
+	createResp, created := createSpaceSettings(t, r, schemaResp, &SpaceSettingsResourceModel{
 		Key:                  types.StringValue("KEY"),
 		RouteOverrideEnabled: types.BoolValue(false),
 		ContentMode:          types.StringValue("standard"),
@@ -238,32 +239,43 @@ func TestSpaceSettingsFeaturesReadAndDrift(t *testing.T) {
 	if svr.mutationCalls != 0 {
 		t.Fatalf("expected no mutation when features block is absent, got %d", svr.mutationCalls)
 	}
+	if created.Features != nil {
+		t.Fatalf("expected features to stay nil when block is absent, got %+v", created.Features)
+	}
 
-	// Read populates features from the server even when unconfigured
-	state := tfsdk.State{Schema: schemaResp.Schema}
-	state.Set(ctx, created)
 	readResp := &resource.ReadResponse{}
 	readResp.State = tfsdk.State{Schema: schemaResp.Schema}
-	r.Read(ctx, resource.ReadRequest{State: state}, readResp)
+	r.Read(ctx, resource.ReadRequest{State: createResp.State}, readResp)
 	if readResp.Diagnostics.HasError() {
 		t.Fatalf("Read returned errors: %v", readResp.Diagnostics)
 	}
 	var out SpaceSettingsResourceModel
 	readResp.State.Get(ctx, &out)
-	if out.Features == nil || !out.Features.FoldersEnabled.ValueBool() {
-		t.Fatalf("expected features populated from server read, got %+v", out.Features)
+	if out.Features != nil {
+		t.Fatalf("expected features to stay nil on read when block is absent, got %+v", out.Features)
+	}
+	if svr.queryCalls != 0 {
+		t.Fatalf("expected no gateway query for unmanaged features, got %d", svr.queryCalls)
 	}
 
-	// Drift: folders turned off in the UI -> next read picks it up
+	// With the block configured, drift is picked up on read.
+	features := fullFeaturesModel()
+	features.FoldersEnabled = types.BoolValue(false)
+	createResp2, _ := createSpaceSettings(t, r, schemaResp, &SpaceSettingsResourceModel{
+		Key:                  types.StringValue("KEY"),
+		RouteOverrideEnabled: types.BoolValue(false),
+		ContentMode:          types.StringValue("standard"),
+		Features:             features,
+	})
 	ct := svr.features["enabledContentTypes"].(map[string]interface{})
-	ct["isFoldersEnabled"] = false
+	ct["isFoldersEnabled"] = true // flipped back in the UI
 	readResp2 := &resource.ReadResponse{}
 	readResp2.State = tfsdk.State{Schema: schemaResp.Schema}
-	r.Read(ctx, resource.ReadRequest{State: readResp.State}, readResp2)
+	r.Read(ctx, resource.ReadRequest{State: createResp2.State}, readResp2)
 	var out2 SpaceSettingsResourceModel
 	readResp2.State.Get(ctx, &out2)
-	if out2.Features.FoldersEnabled.ValueBool() != false {
-		t.Errorf("expected drift to be detected, folders still %v", out2.Features.FoldersEnabled.ValueBool())
+	if out2.Features == nil || out2.Features.FoldersEnabled.ValueBool() != true {
+		t.Errorf("expected drift to be detected, folders=%+v", out2.Features)
 	}
 }
 

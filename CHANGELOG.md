@@ -1,3 +1,8 @@
+## 1.1.2
+
+FIXES:
+* `confluence_space_settings`: fix "Value Conversion Error ... Path: features ... cannot handle unknown values" when the `features` block is omitted. The block is now Optional-only (absent = unmanaged), so no unknown object can reach the state model. Unconfigured blocks no longer trigger gateway calls; no-op updates keep prior state instead of rewriting.
+
 ## 1.1.1
 
 FIXES:
